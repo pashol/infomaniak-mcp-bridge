@@ -107,7 +107,7 @@ include this fork's reader. To use the reader, build an image from a checkout of
 this fork that contains the feature, for example:
 
 ```sh
-git clone --branch feature/draft-attachments https://github.com/pashol/infomaniak-mcp-bridge.git
+git clone --branch main https://github.com/pashol/infomaniak-mcp-bridge.git
 cd infomaniak-mcp-bridge
 docker build -t infomaniak-mcp-bridge:reader .
 ```
