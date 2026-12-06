@@ -1,6 +1,6 @@
 # Infomaniak MCP Bridge
 
-## kDrive DOCX reader (fork)
+## kDrive document reader (fork)
 
 When kDrive is enabled, `kdrive_read_document` reads a file by ID using the
 authenticated user's existing kDrive access. DOCX returns HTML for the body,
@@ -16,7 +16,7 @@ request at a time per bridge process. These are practical limits, not hard
 memory isolation: the official download buffers the file, and compressed DOCX
 files can expand considerably. Only use this feature with trusted documents.
 
-[![Docker image](https://github.com/xdubois/infomaniak-mcp-bridge/actions/workflows/docker.yml/badge.svg)](https://github.com/xdubois/infomaniak-mcp-bridge/actions/workflows/docker.yml)
+Upstream project: [xdubois/infomaniak-mcp-bridge](https://github.com/xdubois/infomaniak-mcp-bridge).
 
 Connect your Infomaniak **kSuite** (Mail, Calendar, Contacts, kChat, and kDrive) to **claude.ai**, **Claude Code**, and any other remote [MCP](https://modelcontextprotocol.io/) client — powered by Infomaniak's own official MCP servers.
 
@@ -30,7 +30,7 @@ Connect your Infomaniak **kSuite** (Mail, Calendar, Contacts, kChat, and kDrive)
 
 Infomaniak already ships official MCP servers for kSuite, which work nicely on your own computer with apps like Claude Desktop. If you want to use them from **claude.ai** on the web (or share one setup with your team), though, you need a hosted HTTPS server with OAuth login — and Infomaniak's OAuth only handles sign-in, not API access (details in [NOTES.md](NOTES.md)).
 
-This bridge runs Infomaniak's official servers untouched and puts Infomaniak sign-in, a one-time API token screen, and a hosted MCP endpoint in front of them — no fork, no custom patches.
+This fork runs Infomaniak's official servers untouched and puts Infomaniak sign-in, a one-time API token screen, and a hosted MCP endpoint in front of them. It additionally implements the bridge-owned `kdrive_read_document` tool described above.
 
 ---
 
@@ -44,7 +44,7 @@ Enable as many or as few products as you like with `ENABLED_SERVICES`:
 | **Calendar (`calendar`)** | [`@infomaniak/mcp-server-calendar`](https://github.com/Infomaniak/mcp-server-calendar) | 6 `calendar_*` tools | — |
 | **Contacts (`contact`)** | [`@infomaniak/mcp-server-contact`](https://github.com/Infomaniak/mcp-server-contact) | 2 `contact_*` tools | — |
 | **kChat (`kchat`)** | [`@infomaniak/mcp-server-kchat`](https://github.com/Infomaniak/mcp-server-kchat) | 9 `kchat_*` tools | `KCHAT_TEAM_NAME` |
-| **kDrive (`kdrive`)** | [`@infomaniak/mcp-server-kdrive`](https://github.com/Infomaniak/mcp-server-kdrive) | 14 `kdrive_*` tools | `KDRIVE_ID` |
+| **kDrive (`kdrive`)** | [`@infomaniak/mcp-server-kdrive`](https://github.com/Infomaniak/mcp-server-kdrive) | 14 official tools + `kdrive_read_document` from this fork | `KDRIVE_ID` |
 
 Adding another official Infomaniak server later is a single entry in [`src/services/registry.ts`](src/services/registry.ts). Arguments that aren't safe on a shared host (such as Mail's local file-path `attachments`) are stripped and blocked by proxy policy instead of patching upstream code.
 
@@ -79,7 +79,18 @@ For local testing, that's `http://localhost:3000/auth/infomaniak/callback`. Copy
 
 ### 2. Start the bridge
 
-Pre-built multi-arch (`linux/amd64`, `linux/arm64`) images are published on GitHub Container Registry at **`ghcr.io/xdubois/infomaniak-mcp-bridge`**.
+The upstream image at `ghcr.io/xdubois/infomaniak-mcp-bridge` does **not**
+include this fork's reader. To use the reader, build an image from a checkout of
+this fork that contains the feature, for example:
+
+```sh
+git clone --branch feat/kdrive-text-formats https://github.com/pashol/infomaniak-mcp-bridge.git
+cd infomaniak-mcp-bridge
+docker build -t infomaniak-mcp-bridge:reader .
+```
+
+Pin a reviewed commit or image digest for production. The checkout and its build
+context must not contain `.env` files, tokens, or private documents.
 
 Pick whichever setup fits you best:
 
@@ -94,15 +105,15 @@ docker run -d --name infomaniak-mcp-bridge --init --restart unless-stopped \
   -e SQLITE_PATH=/data/bridge.sqlite \
   -p 127.0.0.1:3000:3000 \
   -v bridge-data:/data \
-  ghcr.io/xdubois/infomaniak-mcp-bridge:latest
+  infomaniak-mcp-bridge:reader
 ```
 
 > [!TIP]
-> Keep `--init` so child processes are cleanly reaped. Prefer Compose? See [`compose.yaml`](compose.yaml) (or point its `image:` at `ghcr.io/xdubois/infomaniak-mcp-bridge:latest`). Put a TLS reverse proxy (Caddy, Traefik, nginx, etc.) in front of port `3000`.
+> Keep `--init` so child processes are cleanly reaped. Prefer Compose? See [`compose.yaml`](compose.yaml) and point its `image:` at the image built from this fork. Put a TLS reverse proxy (Caddy, Traefik, nginx, etc.) in front of port `3000`.
 
 #### Option B: Kubernetes (multi-replica with Redis)
 
-Ready-to-adapt manifests live in [`deploy/deployment.yml`](deploy/deployment.yml) (Namespace, ConfigMap, Service, and stateless Deployment using the GHCR image) and [`deploy/secret.yml`](deploy/secret.yml) (secret placeholders). Bring your own Redis and ingress, routing HTTPS traffic for `PUBLIC_URL` to service `bridge` on port `80`:
+Ready-to-adapt manifests live in [`deploy/deployment.yml`](deploy/deployment.yml) (Namespace, ConfigMap, Service, and stateless Deployment) and [`deploy/secret.yml`](deploy/secret.yml) (secret placeholders). The manifests reference the upstream image by default: update them to use an image built from this fork if you need the reader. Bring your own Redis and ingress, routing HTTPS traffic for `PUBLIC_URL` to service `bridge` on port `80`:
 
 ```sh
 kubectl apply -f deploy/deployment.yml
