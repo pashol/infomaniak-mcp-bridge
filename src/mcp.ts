@@ -11,6 +11,7 @@ import {errorMessage} from "./infomaniak/api.js";
 import type {PooledServer, ProcessPool} from "./services/pool.js";
 import type {Service} from "./services/registry.js";
 import type {Repo} from "./store/repo.js";
+import {readDocument, type DocumentUpstreamResult} from "./services/document-reader.js";
 
 interface Deps {
     cfg: Config;
@@ -45,6 +46,16 @@ export function policyViolation(service: Service, args: Record<string, unknown> 
 }
 
 const errorResult = (text: string): CallToolResult => ({content: [{type: "text", text}], isError: true});
+
+export function documentReaderTool(enabled: boolean): Tool | undefined {
+    if (!enabled) return undefined;
+    return {
+        name: "kdrive_read_document",
+        description: "Read a DOCX file from kDrive as HTML, with headers and footers as plain text.",
+        inputSchema: {type: "object", properties: {file_id: {type: "integer", minimum: 1}}, required: ["file_id"], additionalProperties: false},
+        annotations: {readOnlyHint: true},
+    };
+}
 
 /**
  * Stateless Streamable HTTP: every POST builds a throwaway MCP server that proxies
@@ -99,6 +110,8 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
             if (services.length > 0 && fulfilled === 0) {
                 throw new Error("All upstream Infomaniak MCP services failed to list tools");
             }
+            const reader = documentReaderTool(services.some((s) => s.name === "kdrive"));
+            if (reader) tools.push(reader);
             return {tools};
         });
 
@@ -123,12 +136,29 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
             let entry: PooledServer | undefined;
             try {
                 entry = await upstream(service);
+                if (name === "kdrive_read_document") {
+                    const fileId = args?.file_id;
+                    if (typeof fileId !== "number" || !Number.isSafeInteger(fileId) || fileId <= 0 ||
+                        Object.keys(args ?? {}).some((key) => key !== "file_id")) {
+                        audit("rejected", "invalid argument");
+                        return errorResult("Invalid file ID");
+                    }
+                    const current = entry;
+                    const document = await readDocument(fileId, async (toolName, toolArgs) =>
+                        await current.client.callTool({name: toolName, arguments: toolArgs}, undefined, {timeout: UPSTREAM_TIMEOUT_MS}) as DocumentUpstreamResult);
+                    audit("ok");
+                    return {content: [{type: "text", text: JSON.stringify(document)}]};
+                }
                 const result = (await entry.client.callTool({name, arguments: args ?? {}}, undefined, {timeout: UPSTREAM_TIMEOUT_MS})) as CallToolResult;
                 audit(result.isError ? "error" : "ok");
                 return result;
             } catch (e) {
                 // Evict wedged/broken upstream process so the next call respawns a healthy one.
                 if (entry) void pool.evict(entry.key);
+                if (name === "kdrive_read_document") {
+                    audit("error");
+                    return errorResult("Could not read document. Check file type and size, then try again.");
+                }
                 audit("error", errorMessage(e));
                 throw e;
             }

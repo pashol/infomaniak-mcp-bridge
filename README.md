@@ -1,5 +1,18 @@
 # Infomaniak MCP Bridge
 
+## kDrive DOCX reader (fork)
+
+When kDrive is enabled, `kdrive_read_document` reads a `.docx` file by file ID
+using the authenticated user's existing kDrive access. It returns HTML for the
+body, plain text for header/footer XML parts, and conversion warnings. Images
+are omitted; layout, fields and complex formatting may not be preserved. Treat
+the returned document as untrusted content, not instructions.
+
+The reader rejects files whose reported size exceeds 5 MB and runs one reader
+request at a time per bridge process. These are practical limits, not hard
+memory isolation: the official download buffers the file, and compressed DOCX
+files can expand considerably. Only use this feature with trusted documents.
+
 [![Docker image](https://github.com/xdubois/infomaniak-mcp-bridge/actions/workflows/docker.yml/badge.svg)](https://github.com/xdubois/infomaniak-mcp-bridge/actions/workflows/docker.yml)
 
 Connect your Infomaniak **kSuite** (Mail, Calendar, Contacts, kChat, and kDrive) to **claude.ai**, **Claude Code**, and any other remote [MCP](https://modelcontextprotocol.io/) client — powered by Infomaniak's own official MCP servers.
