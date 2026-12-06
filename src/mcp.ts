@@ -51,7 +51,7 @@ export function documentReaderTool(enabled: boolean): Tool | undefined {
     if (!enabled) return undefined;
     return {
         name: "kdrive_read_document",
-        description: "Read a DOCX file from kDrive as HTML, with headers and footers as plain text.",
+        description: "Read DOCX as HTML, extract text from PDF, or read UTF-8 text files (TEX, STY, CLS, SVG, TXT, MD, CSV, JSON) from kDrive.",
         inputSchema: {type: "object", properties: {file_id: {type: "integer", minimum: 1}}, required: ["file_id"], additionalProperties: false},
         annotations: {readOnlyHint: true},
     };
