@@ -92,6 +92,25 @@ describe("mcpRouter", () => {
             body: JSON.stringify({jsonrpc: "2.0", id: 1, method, params}),
         });
 
+    it("advertises the attachment tool only to authenticated users and rejects raw paths", async () => {
+        const unauthenticated = await fetch(`${baseUrl}/mcp`, {
+            method: "POST",
+            headers: {"Content-Type": "application/json", Accept: "application/json, text/event-stream"},
+            body: JSON.stringify({jsonrpc: "2.0", id: 1, method: "tools/list", params: {}}),
+        });
+        assert.equal(unauthenticated.status, 401);
+        const listed = await rpc("tools/list");
+        const list = await listed.json() as {result: {tools: Array<{name: string; _meta?: Record<string, unknown>}>}};
+        const probe = list.result.tools.find((tool) => tool.name === "mail_probe_chatgpt_file");
+        assert.equal(probe, undefined);
+        const draftTool = list.result.tools.find((tool) => tool.name === "mail_create_draft_with_attachments");
+        assert.deepEqual(draftTool?._meta?.["openai/fileParams"], ["files"]);
+        const invalid = await rpc("tools/call", {name: "mail_create_draft_with_attachments", arguments: {to: "a", subject: "s", body: "", attachments: ["/etc/passwd"]}});
+        const rejected = await invalid.json() as {result: {isError?: boolean}};
+        assert.equal(rejected.result.isError, true);
+        await pool.evictUser("u1");
+    });
+
     it("returns 405 with Allow: POST for GET and DELETE /mcp", async () => {
         for (const method of ["GET", "DELETE"]) {
             const res = await fetch(`${baseUrl}/mcp`, {method});

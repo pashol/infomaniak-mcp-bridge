@@ -1,5 +1,28 @@
 # Infomaniak MCP Bridge
 
+## Draft attachments (fork)
+
+`mail_create_draft_with_attachments` creates a new draft, never sends it, and
+accepts ChatGPT file parameters in `files` and kDrive IDs in `kdrive_file_ids`.
+Supply all attachments in the same call. The optional `mailbox_uuid` selects
+the destination mailbox; otherwise the official mail server chooses the
+primary one. kDrive access uses the calling user's enrolled token and the
+deployment's configured kDrive ID.
+
+At most ten files, 5,000,000 bytes per file and 20,000,000 bytes in total are
+accepted. ChatGPT file URLs are limited to approved HTTPS providers and
+public IPv4 destinations; redirects are rejected. Files are staged in private
+temporary directories and cleaned up after the call. Deploy `/tmp` as a
+memory-backed tmpfs so a stopped container does not leave files on disk.
+The official mail MCP creates the draft first and adds attachments in a second
+step. If the second step fails or times out, the result contains the draft UUID
+and `partial: true`; inspect that draft before retrying. A timeout during the
+creation step may also leave an unconfirmed draft, so check the mailbox before
+retrying. The tool does not support adding to existing drafts.
+
+ChatGPT support for file-valued inputs is host-specific. Existing raw-path
+attachment arguments remain blocked on all official mail tools.
+
 ## kDrive DOCX reader (fork)
 
 When kDrive is enabled, `kdrive_read_document` reads a file by ID using the

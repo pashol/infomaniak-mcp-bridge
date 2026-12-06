@@ -12,6 +12,8 @@ import type {PooledServer, ProcessPool} from "./services/pool.js";
 import type {Service} from "./services/registry.js";
 import type {Repo} from "./store/repo.js";
 import {readDocument, type DocumentUpstreamResult} from "./services/document-reader.js";
+import {downloadFileBytes} from "./services/file-probe.js";
+import {attachmentTool, createDraftWithAttachments} from "./services/attachments.js";
 
 interface Deps {
     cfg: Config;
@@ -112,6 +114,7 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
             }
             const reader = documentReaderTool(services.some((s) => s.name === "kdrive"));
             if (reader) tools.push(reader);
+            if (services.some((s) => s.name === "mail")) tools.push(attachmentTool());
             return {tools};
         });
 
@@ -123,6 +126,31 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
             // only record of a user's actions on the shared host.
             const audit = (outcome: string, detail = "") =>
                 console.info(`[audit] user=${user.id} client=${clientId} tool=${name} ${outcome}${detail ? ` (${detail})` : ""} ${Date.now() - started}ms`);
+            if (name === "mail_create_draft_with_attachments") {
+                const mail = services.find((s) => s.name === "mail");
+                const drive = services.find((s) => s.name === "kdrive");
+                if (!mail) return errorResult("Mail service is not enabled.");
+                let mailEntry: PooledServer | undefined;
+                try {
+                    const result = await createDraftWithAttachments(args ?? {}, {
+                        chatFile: downloadFileBytes,
+                        drive: async (tool, values) => {
+                            if (!drive) throw new Error("kDrive service not enabled");
+                            const entry = await upstream(drive);
+                            return await entry.client.callTool({name: tool, arguments: values}, undefined, {timeout: UPSTREAM_TIMEOUT_MS}) as CallToolResult;
+                        },
+                        mail: async (tool, values) => {
+                            mailEntry ??= await upstream(mail);
+                            return await mailEntry.client.callTool({name: tool, arguments: values}, undefined, {timeout: UPSTREAM_TIMEOUT_MS}) as CallToolResult;
+                        },
+                    });
+                    audit(result.partial ? "partial" : "ok");
+                    return {content: [{type: "text", text: JSON.stringify(result)}], ...(result.partial ? {isError: true} : {})};
+                } catch {
+                    audit("error");
+                    return errorResult("Draft creation was not confirmed. Check file permissions, types and sizes; inspect the drafts folder before retrying.");
+                }
+            }
             const service = services.find((s) => name.startsWith(`${s.name}_`));
             if (!service) {
                 audit("rejected", "unknown tool");
