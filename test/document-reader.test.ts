@@ -44,7 +44,8 @@ describe("readDocument", () => {
         assert.equal(downloaded, false);
     });
 
-    for (const extension of ["tex", "sty", "cls", "svg", "txt", "md", "csv", "json"]) {
+    for (const extension of ["tex", "sty", "cls", "svg", "txt", "md", "csv", "json",
+        "xml", "html", "htm", "yaml", "yml", "tsv", "log", "js", "ts", "py", "css", "sh", "sql"]) {
         it(`reads UTF-8 .${extension} files without changing their content`, async () => {
             const content = "Grüezi\n\\test{Ä} & <svg>\n";
             const bytes = Buffer.from(content, "utf8");

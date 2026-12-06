@@ -26,7 +26,8 @@ export async function readDocument(fileId: number, call: Call): Promise<{html: s
         const file = info.data;
         if (file?.type !== "file" || !file.name) throw new Error("Unsupported file");
         const ext = file.name.split(".").pop()?.toLowerCase();
-        const textFormat = ["tex", "sty", "cls", "svg", "txt", "md", "csv", "json"].includes(ext ?? "");
+        const textFormat = ["tex", "sty", "cls", "svg", "txt", "md", "csv", "json",
+            "xml", "html", "htm", "yaml", "yml", "tsv", "log", "js", "ts", "py", "css", "sh", "sql"].includes(ext ?? "");
         if (ext !== "docx" && ext !== "pdf" && !textFormat) throw new Error("Unsupported file format");
         if (!Number.isSafeInteger(file.size) || file.size! < 0) throw new Error("File size is unavailable");
         if (file.size! > MAX_BYTES) throw new Error("File is too large");
