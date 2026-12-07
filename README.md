@@ -42,6 +42,13 @@ or timeout may leave a file on kDrive: inspect the destination before retrying.
 Native transfer supports binary formats such as XLSX and PPTX without parsing
 them; editing them requires suitable software in the client's environment.
 
+`kdrive_update_file` replaces an existing file's contents while retaining its
+ID. Provide its `file_id` and either `base64_content` or a native ChatGPT `file`;
+the limit is 5,000,000 bytes and empty files are not supported. An optional
+`if_match` ETag guards against overwriting a newer version. This is a
+destructive write. If an update is not confirmed, inspect the target and its
+version before retrying. Native file support depends on the client.
+
 When kDrive is enabled, `kdrive_read_document` reads a file by ID using the
 authenticated user's existing kDrive access. DOCX returns HTML for the body,
 plain text for header/footer XML parts, and conversion warnings. PDF returns

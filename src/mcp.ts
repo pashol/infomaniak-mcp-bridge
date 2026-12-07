@@ -16,6 +16,7 @@ import {downloadFileBytes} from "./services/file-probe.js";
 import {attachmentTool, createDraftWithAttachments} from "./services/attachments.js";
 import {nativeFile} from "./services/native-file.js";
 import {nativeUploadTool, uploadNativeFile} from "./services/kdrive-upload-native.js";
+import {updateFile, updateFileTool} from "./services/kdrive-update-file.js";
 
 interface Deps {
     cfg: Config;
@@ -133,6 +134,7 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
                 annotations: {readOnlyHint: true},
             });
             if (services.some((s) => s.name === "kdrive")) tools.push(nativeUploadTool());
+            if (services.some((s) => s.name === "kdrive")) tools.push(updateFileTool());
             if (services.some((s) => s.name === "mail")) tools.push(attachmentTool());
             return {tools};
         });
@@ -182,6 +184,11 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
             }
             let entry: PooledServer | undefined;
             try {
+                if (name === "kdrive_update_file") {
+                    const fileId = await updateFile(args ?? {}, {token: apiToken, driveId: process.env.KDRIVE_ID ?? "", download: downloadFileBytes, request: fetch});
+                    audit("ok");
+                    return {content: [{type: "text", text: JSON.stringify({file_id: fileId})}]};
+                }
                 entry = await upstream(service);
                 if (name === "kdrive_upload_native_file") {
                     const current = entry;
@@ -221,6 +228,10 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
             } catch (e) {
                 // Evict wedged/broken upstream process so the next call respawns a healthy one.
                 if (entry) void pool.evict(entry.key);
+                if (name === "kdrive_update_file") {
+                    audit("error");
+                    return errorResult("Update not confirmed. Inspect the target file and its version before retrying.");
+                }
                 if (name === "kdrive_upload_native_file") {
                     audit("error");
                     return errorResult("Upload not confirmed. Check the target folder before retrying.");

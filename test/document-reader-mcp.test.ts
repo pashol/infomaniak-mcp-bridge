@@ -53,6 +53,7 @@ it("reads a DOCX through MCP using the authenticated user's kDrive process", asy
             body: JSON.stringify({jsonrpc: "2.0", id: 1, method, params})});
         const listing = await (await rpc("tools/list")).json() as {result: {tools: Array<{name: string}>}};
         assert.ok(listing.result.tools.some((tool) => tool.name === "kdrive_read_document"));
+        assert.ok(listing.result.tools.some((tool) => tool.name === "kdrive_update_file"));
         const response = await (await rpc("tools/call", {name: "kdrive_read_document", arguments: {file_id: 55}})).json() as {
             result: {isError?: boolean; content: Array<{text: string}>};
         };
@@ -67,6 +68,27 @@ it("reads a DOCX through MCP using the authenticated user's kDrive process", asy
         assert.equal(resource?.mimeType, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
         assert.deepEqual(Buffer.from(resource!.blob, "base64"), bytes);
         assert.equal(actualToken, "reader-token");
+        const originalFetch = globalThis.fetch;
+        const previousDrive = process.env.KDRIVE_ID;
+        let updateCalls = 0;
+        process.env.KDRIVE_ID = "123";
+        globalThis.fetch = async (url, init) => {
+            if (String(url).startsWith("http://127.0.0.1:")) return originalFetch(url, init);
+            updateCalls++;
+            assert.equal((init?.headers as Record<string, string>).Authorization, "Bearer reader-token");
+            const data = updateCalls === 1 ? {result: true, token: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", upload_url: "https://api.kdrive.infomaniak.com"} : updateCalls === 2 ? {} : {result: true, file: {id: 55}};
+            return new Response(JSON.stringify({result: "success", data}));
+        };
+        try {
+            const updated = await (await rpc("tools/call", {name: "kdrive_update_file", arguments: {file_id: 55, base64_content: "YQ=="}})).json() as {result: {isError?: boolean; content: Array<{text: string}>}};
+            assert.equal(updated.result.isError, undefined);
+            assert.equal(JSON.parse(updated.result.content[0].text).file_id, 55);
+            assert.equal(updateCalls, 3);
+        } finally {
+            globalThis.fetch = originalFetch;
+            if (previousDrive === undefined) delete process.env.KDRIVE_ID;
+            else process.env.KDRIVE_ID = previousDrive;
+        }
     } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
         await pool.closeAll();
