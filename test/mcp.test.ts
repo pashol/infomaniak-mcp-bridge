@@ -8,7 +8,7 @@ import {BridgeAuthProvider} from "../src/auth/provider.js";
 import {loadConfig} from "../src/config.js";
 import {encrypt, randomToken, sha256} from "../src/crypto.js";
 import {InfomaniakOidc} from "../src/infomaniak/oidc.js";
-import {mcpRouter} from "../src/mcp.js";
+import {applyPolicy, mcpRouter} from "../src/mcp.js";
 import {ProcessPool} from "../src/services/pool.js";
 import {ALL_SERVICES} from "../src/services/registry.js";
 import {Repo} from "../src/store/repo.js";
@@ -20,6 +20,30 @@ const cfg = loadConfig({
     INFOMANIAK_CLIENT_ID: "cid",
     INFOMANIAK_CLIENT_SECRET: "csecret",
     BRIDGE_ENCRYPTION_KEY: KEY,
+});
+
+describe("read-only tool annotations", () => {
+    for (const [service, names] of [
+        ["kdrive", ["kdrive_search", "kdrive_download_file", "kdrive_info", "kdrive_list", "kdrive_recents", "kdrive_shared_with_me"]],
+        ["mail", ["mail_list_mailboxes", "mail_list_folders", "mail_list_emails", "mail_search_emails", "mail_download_attachment", "mail_list_drafts"]],
+        ["calendar", ["calendar_list_calendars", "calendar_list_events", "calendar_get_event"]],
+        ["contact", ["contact_list", "contact_search"]],
+    ] as const) {
+        for (const name of names) it(`marks ${name} read-only`, () => {
+            const tool = applyPolicy(ALL_SERVICES[service], {name, inputSchema: {type: "object"}});
+            assert.equal(tool.annotations?.readOnlyHint, true);
+        });
+    }
+    it("does not mark writes, uncertain reads, unknown tools or other services as read-only", () => {
+        for (const name of ["mail_create_draft", "mail_send_email", "mail_read_email", "mail_unrecognized"]) {
+            assert.notEqual(applyPolicy(ALL_SERVICES.mail, {name, inputSchema: {type: "object"}}).annotations?.readOnlyHint, true);
+        }
+        assert.notEqual(applyPolicy(ALL_SERVICES.calendar, {name: "mail_search_emails", inputSchema: {type: "object"}}).annotations?.readOnlyHint, true);
+    });
+    it("preserves an upstream explicit write annotation", () => {
+        const tool = applyPolicy(ALL_SERVICES.mail, {name: "mail_search_emails", inputSchema: {type: "object"}, annotations: {readOnlyHint: false}});
+        assert.equal(tool.annotations?.readOnlyHint, false);
+    });
 });
 
 describe("mcpRouter", () => {
@@ -57,7 +81,10 @@ describe("mcpRouter", () => {
                     onerror: undefined,
                     listTools: async () => {
                         if (failListTools) throw new Error("upstream down");
-                        return {tools: [{name: "mail_list", inputSchema: {type: "object", properties: {attachments: {type: "array"}}}}]};
+                        return {tools: [
+                            {name: "mail_list", inputSchema: {type: "object", properties: {attachments: {type: "array"}}}},
+                            {name: "mail_search_emails", inputSchema: {type: "object"}},
+                        ]};
                     },
                     callTool: async () => {
                         if (failCallTool) throw new Error("timed out");
@@ -100,7 +127,8 @@ describe("mcpRouter", () => {
         });
         assert.equal(unauthenticated.status, 401);
         const listed = await rpc("tools/list");
-        const list = await listed.json() as {result: {tools: Array<{name: string; _meta?: Record<string, unknown>}>}};
+        const list = await listed.json() as {result: {tools: Array<{name: string; _meta?: Record<string, unknown>; annotations?: {readOnlyHint?: boolean}}>}};
+        assert.equal(list.result.tools.find((tool) => tool.name === "mail_search_emails")?.annotations?.readOnlyHint, true);
         const probe = list.result.tools.find((tool) => tool.name === "mail_probe_chatgpt_file");
         assert.equal(probe, undefined);
         const draftTool = list.result.tools.find((tool) => tool.name === "mail_create_draft_with_attachments");

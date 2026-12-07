@@ -29,8 +29,18 @@ interface Deps {
 export const MCP_PATH = "/mcp";
 const UPSTREAM_TIMEOUT_MS = 120_000;
 
+const READ_ONLY_TOOLS: Record<string, ReadonlySet<string>> = {
+    kdrive: new Set(["kdrive_search", "kdrive_download_file", "kdrive_info", "kdrive_list", "kdrive_recents", "kdrive_shared_with_me"]),
+    mail: new Set(["mail_list_mailboxes", "mail_list_folders", "mail_list_emails", "mail_search_emails", "mail_download_attachment", "mail_list_drafts"]),
+    calendar: new Set(["calendar_list_calendars", "calendar_list_events", "calendar_get_event"]),
+    contact: new Set(["contact_list", "contact_search"]),
+};
+
 /** tools/list view of an upstream tool with policy-hidden arguments removed from its schema. */
 export function applyPolicy(service: Service, tool: Tool): Tool {
+    if (READ_ONLY_TOOLS[service.name]?.has(tool.name) && tool.annotations?.readOnlyHint === undefined) {
+        tool = {...tool, annotations: {...tool.annotations, readOnlyHint: true}};
+    }
     const hidden = service.hiddenArgs?.names ?? [];
     if (!hidden.length || !tool.inputSchema?.properties) return tool;
     const properties = Object.fromEntries(Object.entries(tool.inputSchema.properties).filter(([k]) => !hidden.includes(k)));

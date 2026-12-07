@@ -90,6 +90,13 @@ Enable as many or as few products as you like with `ENABLED_SERVICES`:
 
 Adding another official Infomaniak server later is a single entry in [`src/services/registry.ts`](src/services/registry.ts). Arguments that aren't safe on a shared host (such as Mail's local file-path `attachments`) are stripped and blocked by proxy policy instead of patching upstream code.
 
+The bridge adds `readOnlyHint` to an explicit list of reviewed upstream search,
+list, download and lookup tools when the upstream server provides no such hint.
+Write operations and unreviewed tools remain unchanged; `mail_read_email` is not
+classified because its effect on read status has not been verified. ChatGPT may
+still ask separately before making downloaded files available in its runtime.
+After updating the bridge, refresh the Infomaniak tool list in ChatGPT.
+
 ---
 
 ## How it works
