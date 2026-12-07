@@ -14,6 +14,8 @@ import type {Repo} from "./store/repo.js";
 import {readDocument, type DocumentUpstreamResult} from "./services/document-reader.js";
 import {downloadFileBytes} from "./services/file-probe.js";
 import {attachmentTool, createDraftWithAttachments} from "./services/attachments.js";
+import {nativeFile} from "./services/native-file.js";
+import {nativeUploadTool, uploadNativeFile} from "./services/kdrive-upload-native.js";
 
 interface Deps {
     cfg: Config;
@@ -114,6 +116,13 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
             }
             const reader = documentReaderTool(services.some((s) => s.name === "kdrive"));
             if (reader) tools.push(reader);
+            if (services.some((s) => s.name === "kdrive")) tools.push({
+                name: "kdrive_download_native_file",
+                description: "Download the original kDrive file as an MCP embedded file resource, for clients that support native file transfer. Maximum 5 MB.",
+                inputSchema: {type: "object", properties: {file_id: {type: "integer", minimum: 1}}, required: ["file_id"], additionalProperties: false},
+                annotations: {readOnlyHint: true},
+            });
+            if (services.some((s) => s.name === "kdrive")) tools.push(nativeUploadTool());
             if (services.some((s) => s.name === "mail")) tools.push(attachmentTool());
             return {tools};
         });
@@ -164,6 +173,25 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
             let entry: PooledServer | undefined;
             try {
                 entry = await upstream(service);
+                if (name === "kdrive_upload_native_file") {
+                    const current = entry;
+                    const result = await uploadNativeFile(args ?? {}, {
+                        download: downloadFileBytes,
+                        upload: async (values) => await current.client.callTool({name: "kdrive_upload_file", arguments: values}, undefined, {timeout: UPSTREAM_TIMEOUT_MS}) as CallToolResult,
+                    });
+                    audit(result.isError ? "error" : "ok");
+                    return result;
+                }
+                if (name === "kdrive_download_native_file") {
+                    const fileId = args?.file_id;
+                    if (typeof fileId !== "number" || !Number.isSafeInteger(fileId) || fileId <= 0 ||
+                        Object.keys(args ?? {}).some((key) => key !== "file_id")) return errorResult("Invalid file ID");
+                    const current = entry;
+                    const result = await nativeFile(fileId, async (toolName, toolArgs) =>
+                        await current.client.callTool({name: toolName, arguments: toolArgs}, undefined, {timeout: UPSTREAM_TIMEOUT_MS}) as CallToolResult);
+                    audit("ok");
+                    return result;
+                }
                 if (name === "kdrive_read_document") {
                     const fileId = args?.file_id;
                     if (typeof fileId !== "number" || !Number.isSafeInteger(fileId) || fileId <= 0 ||
@@ -183,9 +211,13 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
             } catch (e) {
                 // Evict wedged/broken upstream process so the next call respawns a healthy one.
                 if (entry) void pool.evict(entry.key);
-                if (name === "kdrive_read_document") {
+                if (name === "kdrive_upload_native_file") {
                     audit("error");
-                    return errorResult("Could not read document. Check file type and size, then try again.");
+                    return errorResult("Upload not confirmed. Check the target folder before retrying.");
+                }
+                if (name === "kdrive_read_document" || name === "kdrive_download_native_file") {
+                    audit("error");
+                    return errorResult("Could not read file. Check file type and size, then try again.");
                 }
                 audit("error", errorMessage(e));
                 throw e;

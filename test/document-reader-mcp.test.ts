@@ -58,6 +58,14 @@ it("reads a DOCX through MCP using the authenticated user's kDrive process", asy
         };
         assert.equal(response.result.isError, undefined);
         assert.match(JSON.parse(response.result.content[0].text).html, /Reader integration test/);
+        assert.ok(listing.result.tools.some((tool) => tool.name === "kdrive_download_native_file"));
+        const native = await (await rpc("tools/call", {name: "kdrive_download_native_file", arguments: {file_id: 55}})).json() as {
+            result: {isError?: boolean; content: Array<{type: string; resource?: {blob: string; mimeType: string}}>};
+        };
+        assert.equal(native.result.isError, undefined);
+        const resource = native.result.content.find((item) => item.type === "resource")?.resource;
+        assert.equal(resource?.mimeType, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        assert.deepEqual(Buffer.from(resource!.blob, "base64"), bytes);
         assert.equal(actualToken, "reader-token");
     } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));

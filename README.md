@@ -25,6 +25,23 @@ attachment arguments remain blocked on all official mail tools.
 
 ## kDrive document reader (fork)
 
+### Native file transfer
+
+`kdrive_download_native_file` returns the original kDrive file as an MCP
+embedded resource. Compatible ChatGPT clients can make it available to their
+Python environment without placing the base64 in the model context.
+`kdrive_upload_native_file` accepts a ChatGPT file parameter and uploads a new
+file to the selected kDrive directory; it does not send mail. Both tools are
+limited to 5,000,000 bytes per file. For unrecognized extensions, downloads use
+`application/octet-stream`. File names and source bytes are verified against
+kDrive metadata before download results are returned.
+
+The upload uses ChatGPT's `openai/fileParams` support and the same restricted
+HTTPS download path as draft attachments. Client support varies. An upload error
+or timeout may leave a file on kDrive: inspect the destination before retrying.
+Native transfer supports binary formats such as XLSX and PPTX without parsing
+them; editing them requires suitable software in the client's environment.
+
 When kDrive is enabled, `kdrive_read_document` reads a file by ID using the
 authenticated user's existing kDrive access. DOCX returns HTML for the body,
 plain text for header/footer XML parts, and conversion warnings. PDF returns
@@ -69,7 +86,7 @@ Enable as many or as few products as you like with `ENABLED_SERVICES`:
 | **Calendar (`calendar`)** | [`@infomaniak/mcp-server-calendar`](https://github.com/Infomaniak/mcp-server-calendar) | 6 `calendar_*` tools | — |
 | **Contacts (`contact`)** | [`@infomaniak/mcp-server-contact`](https://github.com/Infomaniak/mcp-server-contact) | 2 `contact_*` tools | — |
 | **kChat (`kchat`)** | [`@infomaniak/mcp-server-kchat`](https://github.com/Infomaniak/mcp-server-kchat) | 9 `kchat_*` tools | `KCHAT_TEAM_NAME` |
-| **kDrive (`kdrive`)** | [`@infomaniak/mcp-server-kdrive`](https://github.com/Infomaniak/mcp-server-kdrive) | 14 official tools + `kdrive_read_document` from this fork | `KDRIVE_ID` |
+| **kDrive (`kdrive`)** | [`@infomaniak/mcp-server-kdrive`](https://github.com/Infomaniak/mcp-server-kdrive) | 14 official tools + `kdrive_read_document`, `kdrive_download_native_file` and `kdrive_upload_native_file` from this fork | `KDRIVE_ID` |
 
 Adding another official Infomaniak server later is a single entry in [`src/services/registry.ts`](src/services/registry.ts). Arguments that aren't safe on a shared host (such as Mail's local file-path `attachments`) are stripped and blocked by proxy policy instead of patching upstream code.
 
