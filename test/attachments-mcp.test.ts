@@ -53,6 +53,11 @@ it("creates a kDrive attachment draft using only the calling user's token", asyn
     const server = app.listen(0);
     try {
         const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+        const list = await fetch(url, {method: "POST", headers: {
+            Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream",
+        }, body: JSON.stringify({jsonrpc: "2.0", id: 2, method: "tools/list"})});
+        const tools = (await list.json() as {result: {tools: import("@modelcontextprotocol/sdk/types.js").Tool[]}}).result.tools;
+        assert.equal(tools.find(t => t.name === "mail_save_attachments_to_kdrive")?.annotations?.readOnlyHint, false);
         const response = await fetch(url, {method: "POST", headers: {
             Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream",
         }, body: JSON.stringify({jsonrpc: "2.0", id: 1, method: "tools/call", params: {

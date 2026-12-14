@@ -14,6 +14,7 @@ import type {Repo} from "./store/repo.js";
 import {readDocument, type DocumentUpstreamResult} from "./services/document-reader.js";
 import {downloadFileBytes} from "./services/file-probe.js";
 import {attachmentTool, createDraftWithAttachments} from "./services/attachments.js";
+import {saveAttachments, saveAttachmentsTool} from "./services/save-attachments.js";
 import {nativeFile} from "./services/native-file.js";
 import {nativeUploadTool, uploadNativeFile} from "./services/kdrive-upload-native.js";
 import {updateFile, updateFileTool} from "./services/kdrive-update-file.js";
@@ -136,6 +137,8 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
             if (services.some((s) => s.name === "kdrive")) tools.push(nativeUploadTool());
             if (services.some((s) => s.name === "kdrive")) tools.push(updateFileTool());
             if (services.some((s) => s.name === "mail")) tools.push(attachmentTool());
+            if (services.some(s => s.name === "mail") && services.some(s => s.name === "kdrive"))
+                tools.push(saveAttachmentsTool());
             return {tools};
         });
 
@@ -147,6 +150,19 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
             // only record of a user's actions on the shared host.
             const audit = (outcome: string, detail = "") =>
                 console.info(`[audit] user=${user.id} client=${clientId} tool=${name} ${outcome}${detail ? ` (${detail})` : ""} ${Date.now() - started}ms`);
+            if (name === "mail_save_attachments_to_kdrive") {
+                if (!services.some(s => s.name === "mail") || !services.some(s => s.name === "kdrive"))
+                    return errorResult("Mail and kDrive are required.");
+                try {
+                    const files = await saveAttachments(args, {token: apiToken, driveId: process.env.KDRIVE_ID ?? "", request: fetch});
+                    const partial = files.some(f => f.status === "failed" || f.status === "unverified");
+                    audit(partial ? "partial" : "ok");
+                    return {content: [{type: "text", text: JSON.stringify({files})}], ...(partial ? {isError: true} : {})};
+                } catch {
+                    audit("error");
+                    return errorResult("Cannot prepare attachments. Check mailbox, message, selection, filenames and size limits.");
+                }
+            }
             if (name === "mail_create_draft_with_attachments") {
                 const mail = services.find((s) => s.name === "mail");
                 const drive = services.find((s) => s.name === "kdrive");

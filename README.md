@@ -261,3 +261,14 @@ While a user is active (and for `PROCESS_IDLE_TTL` seconds afterwards), the brid
 ## License
 
 MIT — see [`LICENSE`](LICENSE). Infomaniak's upstream MCP servers are also MIT-licensed.
+## Saving mail attachments to kDrive
+
+With both services enabled, call `mail_save_attachments_to_kdrive` with
+`{"folder_id":"INBOX","message_id":"31","directory_id":7}`. The bridge copies
+up to 20 non-inline attachments (25 MiB total) from the primary mailbox.
+Optionally set `mailbox_uuid`, select `attachment_ids` (including inline parts),
+or supply `filenames` such as `{"1.2":"invoice.pdf"}`. `conflict_policy` defaults
+to `rename`; `skip` avoids duplicates and `overwrite` creates a new version.
+The bridge checks file metadata after upload. Inspect `unverified` entries in
+kDrive before retrying. No mail flags are explicitly changed; fetching a message
+may affect read status.

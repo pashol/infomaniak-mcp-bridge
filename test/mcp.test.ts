@@ -130,6 +130,7 @@ describe("mcpRouter", () => {
         const list = await listed.json() as {result: {tools: Array<{name: string; _meta?: Record<string, unknown>; annotations?: {readOnlyHint?: boolean}}>}};
         assert.equal(list.result.tools.find((tool) => tool.name === "mail_search_emails")?.annotations?.readOnlyHint, true);
         const probe = list.result.tools.find((tool) => tool.name === "mail_probe_chatgpt_file");
+        assert.equal(list.result.tools.some(t => t.name === "mail_save_attachments_to_kdrive"), false);
         assert.equal(probe, undefined);
         const draftTool = list.result.tools.find((tool) => tool.name === "mail_create_draft_with_attachments");
         assert.deepEqual(draftTool?._meta?.["openai/fileParams"], ["files"]);
