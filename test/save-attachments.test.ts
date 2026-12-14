@@ -53,4 +53,14 @@ it("skips only confirmed conflicts", async () => {
     const result = await saveAttachments({...args,conflict_policy:"skip"}, f.deps);
     assert.equal(f.uploads[0].searchParams.get("conflict"), "error");
     assert.equal(result[0].status,"skipped");
+    assert.equal(result[0].size,2);
+});
+it("rejects direction controls that disguise file extensions", async () => {
+    await assert.rejects(saveAttachments({...args,filenames:{"1.2":"invoice\u202Efdp.exe"}},fixture().deps));
+});
+it("reports a rejected upload as failed with its known size", async () => {
+    const f = fixture(true);
+    const result = await saveAttachments(args,f.deps);
+    assert.equal(result[0].status,"failed");
+    assert.equal(result[0].size,2);
 });

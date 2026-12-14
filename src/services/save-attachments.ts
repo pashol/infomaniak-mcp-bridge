@@ -3,7 +3,7 @@ import {z} from "zod";
 
 const id = z.string().min(1).max(256).regex(/^[^/\\\x00-\x1f]+$/).refine(s => s !== "." && s !== "..");
 const filename = z.string().min(1).max(200).regex(/^[^/\\\x00-\x1f\x7f]+$/)
-    .refine(s => s === s.trim() && s !== "." && s !== "..");
+    .refine(s => s === s.trim() && s !== "." && s !== ".." && !/\p{Bidi_Control}/u.test(s));
 const input = z.strictObject({
     mailbox_uuid: id.optional(), folder_id: id, message_id: id, directory_id: z.int().positive(),
     attachment_ids: z.array(id).min(1).max(20).optional(),
@@ -67,7 +67,7 @@ export async function saveAttachments(args: unknown, deps: Dependencies) {
     const results = [];
     let remaining = limit;
     for (const {key, name, size} of selected) {
-        const item = {attachment_id:key, name};
+        const item = {attachment_id:key, name, size:size ?? null};
         let uploading = false;
         let fileId: number | undefined;
         try {
@@ -80,6 +80,7 @@ export async function saveAttachments(args: unknown, deps: Dependencies) {
                 chunks.push(chunk);
             }
             const bytes = Buffer.concat(chunks);
+            item.size = bytes.length;
             if (size != null && bytes.length !== size) throw new Error("Size mismatch");
             const params = new URLSearchParams({directory_id:String(a.directory_id), file_name:name,
                 total_size:String(bytes.length), conflict});
@@ -90,6 +91,10 @@ export async function saveAttachments(args: unknown, deps: Dependencies) {
             if (conflict === "error" && body.result === "error" &&
                 ["destination_already_exists","file_already_exists_error"].includes(body.error?.code ?? "")) {
                 results.push({...item,status:"skipped"});
+                continue;
+            }
+            if (body.result === "error" && body.error?.code && (upload.ok || (upload.status >= 400 && upload.status < 500))) {
+                results.push({...item,status:"failed"});
                 continue;
             }
             if (!upload.ok || body.result !== "success") throw new Error("Upload failed");
