@@ -15,6 +15,15 @@ for (const s of resolveServices(names)) {
     try {
         const entry = await pool.acquire(s, "check", "dummy-token");
         const tools = (await pool.listTools(entry)).map((t) => applyPolicy(s, t));
+        if (s.name === "mail" || s.name === "calendar") {
+            for (const tool of tools) {
+                const hints = ["readOnlyHint", "destructiveHint", "openWorldHint", "idempotentHint"] as const;
+                if (hints.some(key => typeof tool.annotations?.[key] !== "boolean")) {
+                    failed = true;
+                    console.error(`  Review missing annotations for ${tool.name}`);
+                }
+            }
+        }
         const hidden = s.hiddenArgs?.names ?? [];
         const leaked = tools.filter((t) => hidden.some((n) => n in (t.inputSchema.properties ?? {})));
         const unprefixed = tools.filter((t) => !t.name.startsWith(`${s.name}_`));

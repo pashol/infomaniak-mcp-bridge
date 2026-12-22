@@ -18,6 +18,7 @@ import {saveAttachments, saveAttachmentsTool} from "./services/save-attachments.
 import {nativeFile} from "./services/native-file.js";
 import {nativeUploadTool, uploadNativeFile} from "./services/kdrive-upload-native.js";
 import {updateFile, updateFileTool} from "./services/kdrive-update-file.js";
+import {withToolAnnotations} from "./tool-annotations.js";
 
 interface Deps {
     cfg: Config;
@@ -33,13 +34,12 @@ const UPSTREAM_TIMEOUT_MS = 120_000;
 
 const READ_ONLY_TOOLS: Record<string, ReadonlySet<string>> = {
     kdrive: new Set(["kdrive_search", "kdrive_download_file", "kdrive_info", "kdrive_list", "kdrive_recents", "kdrive_shared_with_me"]),
-    mail: new Set(["mail_list_mailboxes", "mail_list_folders", "mail_list_emails", "mail_search_emails", "mail_download_attachment", "mail_list_drafts"]),
-    calendar: new Set(["calendar_list_calendars", "calendar_list_events", "calendar_get_event"]),
     contact: new Set(["contact_list", "contact_search"]),
 };
 
-/** tools/list view of an upstream tool with policy-hidden arguments removed from its schema. */
+/** tools/list view with reviewed annotations and policy-hidden arguments removed. */
 export function applyPolicy(service: Service, tool: Tool): Tool {
+    tool = withToolAnnotations(service.name, tool);
     if (READ_ONLY_TOOLS[service.name]?.has(tool.name) && tool.annotations?.readOnlyHint === undefined) {
         tool = {...tool, annotations: {...tool.annotations, readOnlyHint: true}};
     }

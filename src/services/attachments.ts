@@ -28,7 +28,7 @@ export function attachmentTool(): Tool {
             required: ["to", "subject", "body"], additionalProperties: false,
         },
         _meta: {"openai/fileParams": ["files"]},
-        annotations: {readOnlyHint: false, destructiveHint: false, openWorldHint: false},
+        annotations: {readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: false},
     };
 }
 

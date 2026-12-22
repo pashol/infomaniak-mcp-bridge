@@ -9,6 +9,8 @@ import {loadConfig} from "../src/config.js";
 import {encrypt, randomToken, sha256} from "../src/crypto.js";
 import {InfomaniakOidc} from "../src/infomaniak/oidc.js";
 import {applyPolicy, mcpRouter} from "../src/mcp.js";
+import {attachmentTool} from "../src/services/attachments.js";
+import {saveAttachmentsTool} from "../src/services/save-attachments.js";
 import {ProcessPool} from "../src/services/pool.js";
 import {ALL_SERVICES} from "../src/services/registry.js";
 import {Repo} from "../src/store/repo.js";
@@ -43,6 +45,56 @@ describe("read-only tool annotations", () => {
     it("preserves an upstream explicit write annotation", () => {
         const tool = applyPolicy(ALL_SERVICES.mail, {name: "mail_search_emails", inputSchema: {type: "object"}, annotations: {readOnlyHint: false}});
         assert.equal(tool.annotations?.readOnlyHint, false);
+    });
+});
+
+describe("mail tool annotations", () => {
+    for (const [names, readOnlyHint, destructiveHint, openWorldHint, idempotentHint] of [
+        [["list_mailboxes", "list_folders", "list_emails", "search_emails", "download_attachment", "list_drafts"], true, false, false, true],
+        [["create_folder", "create_draft"], false, false, false, false],
+        [["read_email", "mark_email", "flag_email", "rename_folder", "move_email", "archive_email"], false, false, false, true],
+        [["delete_folder", "delete_email", "delete_draft", "update_draft"], false, true, false, false],
+        [["send_email", "send_draft"], false, true, true, false],
+    ] as const) {
+        for (const name of names) it(`classifies mail_${name}`, () => {
+            const tool = applyPolicy(ALL_SERVICES.mail, {name: `mail_${name}`, inputSchema: {type: "object"}});
+            assert.deepEqual(tool.annotations, {readOnlyHint, destructiveHint, openWorldHint, idempotentHint});
+        });
+    }
+    it("does not promise safe retries for attachment creation or copying", () => {
+        assert.equal(attachmentTool().annotations?.idempotentHint, false);
+        assert.equal(saveAttachmentsTool().annotations?.idempotentHint, false);
+    });
+});
+
+describe("calendar tool annotations", () => {
+    for (const name of ["calendar_list_calendars", "calendar_list_events", "calendar_get_event"]) {
+        it(`marks ${name} as a bounded read`, () => {
+            const tool = applyPolicy(ALL_SERVICES.calendar, {name, inputSchema: {type: "object"}});
+            assert.deepEqual(tool.annotations, {
+                readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true,
+            });
+        });
+    }
+    for (const name of ["calendar_create_event", "calendar_update_event", "calendar_delete_event"]) {
+        it(`accounts for outgoing notifications in ${name} without changing its arguments`, () => {
+            const properties = name === "calendar_create_event" ? {attendees: {type: "string"}} : {notify_attendees: {type: "boolean"}};
+            const tool = applyPolicy(ALL_SERVICES.calendar, {name, inputSchema: {type: "object", properties}});
+            assert.deepEqual(tool.inputSchema.properties, properties);
+            assert.deepEqual(tool.annotations, {
+                readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: false,
+            });
+        });
+    }
+    it("leaves unreviewed tools and explicit upstream annotations alone", () => {
+        const inputSchema = {type: "object"} as const;
+        assert.equal(applyPolicy(ALL_SERVICES.calendar, {name: "calendar_unknown", inputSchema}).annotations, undefined);
+        assert.equal(applyPolicy(ALL_SERVICES.mail, {name: "calendar_create_event", inputSchema}).annotations, undefined);
+        const tool = applyPolicy(ALL_SERVICES.calendar, {
+            name: "calendar_get_event", inputSchema, annotations: {readOnlyHint: false, title: "Event"},
+        });
+        assert.equal(tool.annotations?.readOnlyHint, false);
+        assert.equal(tool.annotations?.title, "Event");
     });
 });
 

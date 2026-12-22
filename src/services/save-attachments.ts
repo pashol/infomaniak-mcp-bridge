@@ -17,7 +17,7 @@ export function saveAttachmentsTool(): Tool {
         name: "mail_save_attachments_to_kdrive",
         description: "Copy attachments from one email to a kDrive directory. Omit attachment_ids for all non-inline files. filenames maps attachment IDs to new names. Default rename; use overwrite only on explicit request. Up to 20 files, 25 MiB total. Check unverified uploads before retrying.",
         inputSchema: schema as Tool["inputSchema"],
-        annotations: {readOnlyHint: false, destructiveHint: true, openWorldHint: false},
+        annotations: {readOnlyHint: false, destructiveHint: true, openWorldHint: false, idempotentHint: false},
     };
 }
 
