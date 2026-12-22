@@ -14,7 +14,7 @@ const defaults = new Map<string, NonNullable<Tool["annotations"]>>([
     ["mail_search_emails", read],
     ["mail_download_attachment", read],
     ["mail_list_drafts", read],
-    ["mail_read_email", setState], // The API may mark the message as seen.
+    ["mail_read_email", read], // Verified with mail 2.2.0: fetching an unread message preserved its unseen state.
     ["mail_create_folder", create],
     ["mail_rename_folder", setState],
     ["mail_delete_folder", destructive],

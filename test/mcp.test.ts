@@ -37,7 +37,7 @@ describe("read-only tool annotations", () => {
         });
     }
     it("does not mark writes, uncertain reads, unknown tools or other services as read-only", () => {
-        for (const name of ["mail_create_draft", "mail_send_email", "mail_read_email", "mail_unrecognized"]) {
+        for (const name of ["mail_create_draft", "mail_send_email", "mail_unrecognized"]) {
             assert.notEqual(applyPolicy(ALL_SERVICES.mail, {name, inputSchema: {type: "object"}}).annotations?.readOnlyHint, true);
         }
         assert.notEqual(applyPolicy(ALL_SERVICES.calendar, {name: "mail_search_emails", inputSchema: {type: "object"}}).annotations?.readOnlyHint, true);
@@ -50,9 +50,9 @@ describe("read-only tool annotations", () => {
 
 describe("mail tool annotations", () => {
     for (const [names, readOnlyHint, destructiveHint, openWorldHint, idempotentHint] of [
-        [["list_mailboxes", "list_folders", "list_emails", "search_emails", "download_attachment", "list_drafts"], true, false, false, true],
+        [["list_mailboxes", "list_folders", "list_emails", "search_emails", "download_attachment", "list_drafts", "read_email"], true, false, false, true],
         [["create_folder", "create_draft"], false, false, false, false],
-        [["read_email", "mark_email", "flag_email", "rename_folder", "move_email", "archive_email"], false, false, false, true],
+        [["mark_email", "flag_email", "rename_folder", "move_email", "archive_email"], false, false, false, true],
         [["delete_folder", "delete_email", "delete_draft", "update_draft"], false, true, false, false],
         [["send_email", "send_draft"], false, true, true, false],
     ] as const) {
