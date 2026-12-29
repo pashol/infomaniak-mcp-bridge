@@ -1,9 +1,7 @@
 # On-demand upstream dependency update: bumps Infomaniak's official @infomaniak/mcp-server-*
-# packages (or all npm dependencies), runs typecheck + build + check:upstream, and opens a PR.
-#
-# Pair with Mend Renovate (renovate.json) for automated PRs, or uncomment the `schedule` block
-# below to run weekly purely via GitHub Actions (requires "Allow GitHub Actions to create and
-# approve pull requests" in Settings > Actions > General).
+# packages (or all npm dependencies), runs typecheck + tests + build + check:upstream, and opens a PR.
+# This fork has no Renovate app, so it also runs weekly for all npm dependencies (requires "Allow
+# GitHub Actions to create and approve pull requests" in Settings > Actions > General).
 name: Update upstream MCP servers
 
 on:
@@ -20,9 +18,8 @@ on:
         description: Allow major version bumps for @infomaniak/mcp-server-* packages (only when scope=upstream)
         type: boolean
         default: false
-  # Uncomment for weekly updates without installing the Renovate GitHub App:
-  # schedule:
-  #   - cron: "0 7 * * 1"
+  schedule:
+    - cron: "0 7 * * 1"
 
 concurrency:
   group: ${{ github.workflow }}
@@ -50,12 +47,13 @@ jobs:
         run: |
           set -euo pipefail
           FLAGS=()
-          if [ "${{ inputs.scope || 'upstream' }}" = "all" ]; then
+          if [ "${{ inputs.scope || 'all' }}" = "all" ]; then
             FLAGS+=(--all)
           elif [ "${{ inputs.allow_major || false }}" = "true" ]; then
             FLAGS+=(--latest)
           fi
           npm run update:upstream -- ${FLAGS[@]+"${FLAGS[@]}"} | tee /tmp/update-output.txt
+          npm test
           npm run build
 
           if git diff --quiet package.json package-lock.json; then
@@ -68,6 +66,7 @@ jobs:
         if: steps.update.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }} # in a fork, gh could otherwise target the parent repository
         run: |
           set -euo pipefail
           BRANCH="update/upstream-mcp-servers"
@@ -80,7 +79,7 @@ jobs:
           git push --force-with-lease -u origin "$BRANCH"
 
           {
-            echo "Automated update of upstream npm dependencies verified with \`npm run typecheck\`, \`npm run build\`, and \`npm run check:upstream\`."
+            echo "Automated update of upstream npm dependencies verified with \`npm run typecheck\`, \`npm test\`, \`npm run build\`, and \`npm run check:upstream\`."
             echo ""
             echo "### \`package.json\` changes"
             echo '```diff'
@@ -102,3 +101,7 @@ jobs:
               --title "Update upstream Infomaniak MCP servers" \
               --body-file /tmp/pr-body.md
           fi
+
+      # Exactly pinned parsers (mammoth, jszip, ...) are not bumped above: fail so GitHub sends a notification.
+      - name: Report known high-severity vulnerabilities
+        run: npm audit --omit=dev --audit-level=high
