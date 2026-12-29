@@ -10,7 +10,7 @@ it("rejects oversized metadata before downloading", async () => {
     await assert.rejects(nativeFile(1, async (name) => {
         calls.push(name);
         return text(JSON.stringify({data: {type: "file", name: "large.bin", size: 5_000_001}}));
-    }), /size/i);
+    }), /too large/i);
     assert.deepEqual(calls, ["kdrive_info"]);
 });
 

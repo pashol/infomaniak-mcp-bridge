@@ -35,6 +35,23 @@ describe("draft attachments", () => {
         for (const path of paths) await assert.rejects(access(path));
     });
 
+    it("passes body_format to the draft and rejects unknown formats", async () => {
+        const formats: unknown[] = [];
+        const deps = {
+            chatFile: async () => Buffer.from("x"),
+            drive: async () => { throw new Error("unexpected"); },
+            mail: async (name: string, args: Record<string, unknown>) => {
+                if (name === "mail_create_draft") formats.push(args.body_format);
+                return {content: [{type: "text" as const, text: '{"uuid":"d"}'}]};
+            },
+        };
+        const draft = {to: "a@example.com", subject: "T", body: "<b>x</b>", files: [{download_url: "https://files.oaiusercontent.com/f", file_id: "f"}]};
+        await createDraftWithAttachments({...draft, body_format: "html"}, deps);
+        await createDraftWithAttachments(draft, deps);
+        await assert.rejects(createDraftWithAttachments({...draft, body_format: "markdown"}, deps));
+        assert.deepEqual(formats, ["html", undefined]);
+    });
+
     it("reports the existing draft UUID on update failure and cleans temporary files", async () => {
         let path = "";
         const result = await createDraftWithAttachments({

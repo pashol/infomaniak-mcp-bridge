@@ -3,7 +3,7 @@ import {requireBearerAuth} from "@modelcontextprotocol/sdk/server/auth/middlewar
 import {getOAuthProtectedResourceMetadataUrl} from "@modelcontextprotocol/sdk/server/auth/router.js";
 import {Server} from "@modelcontextprotocol/sdk/server/index.js";
 import {StreamableHTTPServerTransport} from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import {CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool} from "@modelcontextprotocol/sdk/types.js";
+import {CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, type CallToolResult, type Tool} from "@modelcontextprotocol/sdk/types.js";
 import type {BridgeAuthProvider} from "./auth/provider.js";
 import type {Config} from "./config.js";
 import {decrypt} from "./crypto.js";
@@ -12,6 +12,7 @@ import type {PooledServer, ProcessPool} from "./services/pool.js";
 import type {Service} from "./services/registry.js";
 import type {Repo} from "./store/repo.js";
 import {readDocument, type DocumentUpstreamResult} from "./services/document-reader.js";
+import {FileError} from "./services/file-error.js";
 import {downloadFileBytes} from "./services/file-probe.js";
 import {attachmentTool, createDraftWithAttachments} from "./services/attachments.js";
 import {saveAttachments, saveAttachmentsTool} from "./services/save-attachments.js";
@@ -67,7 +68,7 @@ export function documentReaderTool(enabled: boolean): Tool | undefined {
     if (!enabled) return undefined;
     return {
         name: "kdrive_read_document",
-        description: "Read DOCX as HTML, extract text from PDF, or read UTF-8 text files (TEX, STY, CLS, SVG, TXT, MD, CSV, JSON, XML, HTML, HTM, YAML, YML, TSV, LOG, JS, TS, PY, CSS, SH, SQL) from kDrive.",
+        description: "Read DOCX as HTML, extract text from PDF and PPTX (per slide), read XLSX cell values (per sheet; formulas are not calculated), or read UTF-8 text files (TEX, STY, CLS, SVG, TXT, MD, CSV, JSON, XML, HTML, HTM, YAML, YML, TSV, LOG, JS, TS, PY, CSS, SH, SQL) from kDrive.",
         inputSchema: {type: "object", properties: {file_id: {type: "integer", minimum: 1}}, required: ["file_id"], additionalProperties: false},
         annotations: {readOnlyHint: true},
     };
@@ -105,6 +106,17 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
             return;
         }
         const upstream = (service: Service) => pool.acquire(service, user.id, apiToken);
+        /** Only a failed upstream call evicts its process; a rejected file must not abort parallel calls. */
+        const callUpstream = async (entry: PooledServer, name: string, args: Record<string, unknown>): Promise<CallToolResult> => {
+            try {
+                return await entry.client.callTool({name, arguments: args}, undefined, {timeout: UPSTREAM_TIMEOUT_MS}) as CallToolResult;
+            } catch (e) {
+                // A JSON-RPC error answer (e.g. invalid params) proves the process is alive.
+                const answered = e instanceof McpError && e.code !== ErrorCode.ConnectionClosed && e.code !== ErrorCode.RequestTimeout;
+                if (!answered) void pool.evict(entry.key, entry);
+                throw e;
+            }
+        };
         const clientId = req.auth?.clientId ?? "unknown";
 
         const server = new Server({name: "infomaniak-mcp-bridge", version}, {capabilities: {tools: {}}});
@@ -174,11 +186,11 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
                         drive: async (tool, values) => {
                             if (!drive) throw new Error("kDrive service not enabled");
                             const entry = await upstream(drive);
-                            return await entry.client.callTool({name: tool, arguments: values}, undefined, {timeout: UPSTREAM_TIMEOUT_MS}) as CallToolResult;
+                            return callUpstream(entry, tool, values);
                         },
                         mail: async (tool, values) => {
                             mailEntry ??= await upstream(mail);
-                            return await mailEntry.client.callTool({name: tool, arguments: values}, undefined, {timeout: UPSTREAM_TIMEOUT_MS}) as CallToolResult;
+                            return callUpstream(mailEntry, tool, values);
                         },
                     });
                     audit(result.partial ? "partial" : "ok");
@@ -198,7 +210,7 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
                 audit("rejected", "policy");
                 return errorResult(violation);
             }
-            let entry: PooledServer | undefined;
+            let entry: PooledServer;
             try {
                 if (name === "kdrive_update_file") {
                     const fileId = await updateFile(args ?? {}, {token: apiToken, driveId: process.env.KDRIVE_ID ?? "", download: downloadFileBytes, request: fetch});
@@ -210,7 +222,7 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
                     const current = entry;
                     const result = await uploadNativeFile(args ?? {}, {
                         download: downloadFileBytes,
-                        upload: async (values) => await current.client.callTool({name: "kdrive_upload_file", arguments: values}, undefined, {timeout: UPSTREAM_TIMEOUT_MS}) as CallToolResult,
+                        upload: async (values) => callUpstream(current, "kdrive_upload_file", values),
                     });
                     audit(result.isError ? "error" : "ok");
                     return result;
@@ -220,8 +232,7 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
                     if (typeof fileId !== "number" || !Number.isSafeInteger(fileId) || fileId <= 0 ||
                         Object.keys(args ?? {}).some((key) => key !== "file_id")) return errorResult("Invalid file ID");
                     const current = entry;
-                    const result = await nativeFile(fileId, async (toolName, toolArgs) =>
-                        await current.client.callTool({name: toolName, arguments: toolArgs}, undefined, {timeout: UPSTREAM_TIMEOUT_MS}) as CallToolResult);
+                    const result = await nativeFile(fileId, (toolName, toolArgs) => callUpstream(current, toolName, toolArgs));
                     audit("ok");
                     return result;
                 }
@@ -232,18 +243,16 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
                         audit("rejected", "invalid argument");
                         return errorResult("Invalid file ID");
                     }
-                    const current = entry;
+                    // Acquire per call: the process may have been replaced while this request waited its turn.
                     const document = await readDocument(fileId, async (toolName, toolArgs) =>
-                        await current.client.callTool({name: toolName, arguments: toolArgs}, undefined, {timeout: UPSTREAM_TIMEOUT_MS}) as DocumentUpstreamResult);
+                        await callUpstream(await upstream(service), toolName, toolArgs) as DocumentUpstreamResult);
                     audit("ok");
                     return {content: [{type: "text", text: JSON.stringify(document)}]};
                 }
-                const result = (await entry.client.callTool({name, arguments: args ?? {}}, undefined, {timeout: UPSTREAM_TIMEOUT_MS})) as CallToolResult;
+                const result = await callUpstream(entry, name, args ?? {});
                 audit(result.isError ? "error" : "ok");
                 return result;
             } catch (e) {
-                // Evict wedged/broken upstream process so the next call respawns a healthy one.
-                if (entry) void pool.evict(entry.key);
                 if (name === "kdrive_update_file") {
                     audit("error");
                     return errorResult("Update not confirmed. Inspect the target file and its version before retrying.");
@@ -253,8 +262,13 @@ export function mcpRouter({cfg, repo, provider, services, pool, version}: Deps):
                     return errorResult("Upload not confirmed. Check the target folder before retrying.");
                 }
                 if (name === "kdrive_read_document" || name === "kdrive_download_native_file") {
-                    audit("error");
-                    return errorResult("Could not read file. Check file type and size, then try again.");
+                    if (e instanceof FileError) {
+                        audit("error", e.message);
+                        return errorResult(`Could not read file: ${e.message}.`);
+                    }
+                    // Parser and upstream messages may quote file content: log only the kind of error.
+                    audit("error", e instanceof McpError ? `upstream ${e.code}` : e instanceof Error ? e.name : "unknown");
+                    return errorResult("Could not read file: the file may be damaged or kDrive did not respond. Try again.");
                 }
                 audit("error", errorMessage(e));
                 throw e;

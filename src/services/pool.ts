@@ -95,10 +95,13 @@ export class ProcessPool {
         return entry.tools;
     }
 
-    /** Evicts and closes a single pooled entry (e.g. after a tool timeout or transport error). */
-    async evict(key: string): Promise<void> {
+    /**
+     * Evicts and closes a single pooled entry (e.g. after a tool timeout or transport error). Pass the
+     * failed server so that a late failure cannot close the healthy process that already replaced it.
+     */
+    async evict(key: string, failed?: PooledServer): Promise<void> {
         const record = this.entries.get(key);
-        if (!record) return;
+        if (!record || (failed && record.server !== failed)) return;
         this.entries.delete(key);
         await this.closeRecord(record);
     }

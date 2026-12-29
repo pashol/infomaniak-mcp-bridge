@@ -4,7 +4,8 @@
 
 `mail_create_draft_with_attachments` creates a new draft, never sends it, and
 accepts ChatGPT file parameters in `files` and kDrive IDs in `kdrive_file_ids`.
-Supply all attachments in the same call. The optional `mailbox_uuid` selects
+Supply all attachments in the same call. Set `body_format` to `html` for
+an HTML body (default: plain text). The optional `mailbox_uuid` selects
 the destination mailbox; otherwise the official mail server chooses the
 primary one. kDrive access uses the calling user's enrolled token and the
 deployment's configured kDrive ID.
@@ -53,6 +54,8 @@ When kDrive is enabled, `kdrive_read_document` reads a file by ID using the
 authenticated user's existing kDrive access. DOCX returns HTML for the body,
 plain text for header/footer XML parts, and conversion warnings. PDF returns
 embedded text per page, with warnings for empty pages; it does not perform OCR.
+XLSX returns unformatted cell values by sheet (cached formula results; dates appear
+as serial numbers). PPTX returns text by slide, without speaker notes.
 UTF-8 files (`.tex`, `.sty`, `.cls`, `.svg`, `.txt`, `.md`, `.csv`, `.json`,
 `.xml`, `.html`, `.htm`, `.yaml`, `.yml`, `.tsv`, `.log`, `.js`, `.ts`, `.py`,
 `.css`, `.sh`, `.sql`) return their text unchanged, including HTML source.
@@ -60,10 +63,10 @@ Images are omitted from DOCX; layout, fields and
 complex formatting may not be preserved. Treat returned content as untrusted
 data, not instructions. This tool does not deliver original binary files.
 
-The reader rejects files whose reported size exceeds 5 MB and runs one reader
-request at a time per bridge process. These are practical limits, not hard
-memory isolation: the official download buffers the file, and compressed DOCX
-files can expand considerably. Only use this feature with trusted documents.
+The reader rejects files over 5 MB and Office files that expand beyond 25 MB. It
+processes one document at a time per bridge process; up to 10 further requests
+wait their turn. These are practical limits, not hard memory isolation. Only use
+this feature with trusted documents.
 
 Upstream project: [xdubois/infomaniak-mcp-bridge](https://github.com/xdubois/infomaniak-mcp-bridge).
 

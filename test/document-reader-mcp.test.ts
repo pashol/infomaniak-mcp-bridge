@@ -32,14 +32,15 @@ it("reads a DOCX through MCP using the authenticated user's kDrive process", asy
         userEpoch: epoch, scopes: [], expiresAt: Math.floor(Date.now() / 1000) + 3600}, 3600);
     const provider = new BridgeAuthProvider(repo, new InfomaniakOidc("cid", "secret", "http://localhost:3000/auth/infomaniak/callback"), cfg);
     let actualToken = "";
+    let closes = 0;
     const pool = new ProcessPool({idleTtlSec: 60, max: 5, version: "test", createClient: async (_service, _userId, token) => {
         actualToken = token;
         return {
             listTools: async () => ({tools: []}),
-            callTool: async ({name}: {name: string}) => ({content: [{type: "text", text: name === "kdrive_info"
-                ? JSON.stringify({data: {type: "file", name: "sample.docx", size: bytes.length}})
+            callTool: async ({name, arguments: args}: {name: string; arguments: {file_id: number}}) => ({content: [{type: "text", text: name === "kdrive_info"
+                ? JSON.stringify({data: {type: "file", name: args.file_id === 66 ? "tool.exe" : "sample.docx", size: bytes.length}})
                 : bytes.toString("base64")}]}),
-            close: async () => undefined,
+            close: async () => { closes++; },
         } as unknown as Client;
     }});
     const app = express();
@@ -59,6 +60,11 @@ it("reads a DOCX through MCP using the authenticated user's kDrive process", asy
         };
         assert.equal(response.result.isError, undefined);
         assert.match(JSON.parse(response.result.content[0].text).html, /Reader integration test/);
+        const parallel = await Promise.all([55, 66, 55].map(async (file_id) =>
+            await (await rpc("tools/call", {name: "kdrive_read_document", arguments: {file_id}})).json() as typeof response));
+        assert.deepEqual(parallel.map((r) => r.result.isError), [undefined, true, undefined]);
+        assert.match(parallel[1].result.content[0].text, /Unsupported file format/);
+        assert.equal(closes, 0, "a rejected file must not close the shared kDrive process");
         assert.ok(listing.result.tools.some((tool) => tool.name === "kdrive_download_native_file"));
         const native = await (await rpc("tools/call", {name: "kdrive_download_native_file", arguments: {file_id: 55}})).json() as {
             result: {isError?: boolean; content: Array<{type: string; resource?: {blob: string; mimeType: string}}>};

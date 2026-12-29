@@ -16,6 +16,7 @@ export function attachmentTool(): Tool {
             type: "object",
             properties: {
                 to: {type: "string"}, subject: {type: "string"}, body: {type: "string"},
+                body_format: {type: "string", enum: ["text", "html"], description: "Format of body. Default text; html is sanitized by the mail server."},
                 mailbox_uuid: {type: "string"}, cc: {type: "string"}, bcc: {type: "string"},
                 files: {type: "array", maxItems: 10, items: {
                     type: "object", properties: {
@@ -46,10 +47,11 @@ function filename(value: unknown): string {
 }
 
 export async function createDraftWithAttachments(input: Record<string, unknown>, deps: Deps): Promise<{uuid: string; attachmentsAdded: number | null; partial?: boolean; message?: string; warnings?: unknown}> {
-    const allowed = ["to", "subject", "body", "cc", "bcc", "mailbox_uuid", "files", "kdrive_file_ids"];
+    const allowed = ["to", "subject", "body", "cc", "bcc", "mailbox_uuid", "body_format", "files", "kdrive_file_ids"];
     if (Object.keys(input).some((k) => !allowed.includes(k)) ||
         typeof input.to !== "string" || !input.to.trim() || typeof input.subject !== "string" ||
         typeof input.body !== "string" ||
+        (input.body_format !== undefined && input.body_format !== "text" && input.body_format !== "html") ||
         ["cc", "bcc", "mailbox_uuid"].some((k) => input[k] !== undefined && typeof input[k] !== "string")) throw new Error("Invalid draft arguments");
     const files = input.files ?? [];
     const ids = input.kdrive_file_ids ?? [];
@@ -90,7 +92,7 @@ export async function createDraftWithAttachments(input: Record<string, unknown>,
             if (bytes.length !== file.size) throw new Error("kDrive file size changed");
             await add(name, bytes);
         }
-        const draftArgs = Object.fromEntries(["to", "subject", "body", "cc", "bcc", "mailbox_uuid"].filter((k) => input[k] !== undefined).map((k) => [k, input[k]]));
+        const draftArgs = Object.fromEntries(["to", "subject", "body", "body_format", "cc", "bcc", "mailbox_uuid"].filter((k) => input[k] !== undefined).map((k) => [k, input[k]]));
         const created = JSON.parse(text(await deps.mail("mail_create_draft", draftArgs))) as {uuid?: unknown; warnings?: unknown};
         if (typeof created.uuid !== "string" || !created.uuid) throw new Error("Missing draft ID");
         try {

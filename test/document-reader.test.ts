@@ -27,6 +27,76 @@ function makePdf(content: string): Buffer {
 }
 
 describe("readDocument", () => {
+    it("reads PPTX slides in presentation order and preserves paragraphs", async () => {
+        const zip = new JSZip();
+        zip.file("ppt/presentation.xml", `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="r2"/><p:sldId id="257" r:id="r1"/></p:sldIdLst></p:presentation>`);
+        zip.file("ppt/_rels/presentation.xml.rels", `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Target="slides/slide1.xml"/><Relationship Id="r2" Target="slides/slide2.xml"/></Relationships>`);
+        zip.file("ppt/slides/slide1.xml", `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:p><a:r><a:t>Erste Folie</a:t></a:r></a:p><a:p><a:r><a:t>Mehr</a:t></a:r></a:p></p:sld>`);
+        zip.file("ppt/slides/slide2.xml", `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>`);
+        const bytes = await zip.generateAsync({type: "nodebuffer"});
+        const call = async (name: string) => ({content: [{type: "text", text: name === "kdrive_info"
+            ? JSON.stringify({data: {type: "file", name: "test.pptx", size: bytes.length}}) : bytes.toString("base64")}]});
+        const result = await readDocument(55, call);
+        assert.deepEqual(result, {format: "pptx", slides: ["", "Erste Folie\nMehr"], warnings: ["Images, layout and speaker notes are not included."]});
+    });
+    it("reads XLSX sheets in workbook order with shared, inline and cached values", async () => {
+        const zip = new JSZip();
+        zip.file("xl/workbook.xml", `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Zweite" sheetId="2" r:id="r2"/><sheet name="Erste" sheetId="1" r:id="r1"/></sheets></workbook>`);
+        zip.file("xl/_rels/workbook.xml.rels", `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Target="worksheets/sheet1.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"/><Relationship Id="r2" Target="worksheets/sheet2.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"/></Relationships>`);
+        zip.file("xl/sharedStrings.xml", `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>Grüezi</t></si></sst>`);
+        zip.file("xl/worksheets/sheet1.xml", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="C4" t="inlineStr"><is><t>Hallo</t></is></c><c r="D4"><f>1+1</f><v>2</v></c></row></sheetData></worksheet>`);
+        zip.file("xl/worksheets/sheet2.xml", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>`);
+        const bytes = await zip.generateAsync({type: "nodebuffer"});
+        const call = async (name: string) => ({content: [{type: "text", text: name === "kdrive_info"
+            ? JSON.stringify({data: {type: "file", name: "test.xlsx", size: bytes.length}}) : bytes.toString("base64")}]});
+        const result = await readDocument(55, call);
+        assert.deepEqual(result, {format: "xlsx", sheets: [
+            {name: "Zweite", cells: []},
+            {name: "Erste", cells: [{address: "A1", value: "Grüezi"}, {address: "C4", value: "Hallo"}, {address: "D4", value: "2"}]},
+        ], warnings: ["Cell values are unformatted; formulas are not calculated."]});
+    });
+    const serve = (name: string, bytes: Buffer) => async (tool: string) => ({content: [{type: "text", text: tool === "kdrive_info"
+        ? JSON.stringify({data: {type: "file", name, size: bytes.length}}) : bytes.toString("base64")}]});
+    for (const extension of ["docx", "xlsx", "pptx"]) {
+        it(`rejects a .${extension} archive that expands beyond the limit`, async () => {
+            const zip = new JSZip();
+            zip.file("bomb.xml", Buffer.alloc(30_000_000, 97));
+            const bytes = await zip.generateAsync({type: "nodebuffer", compression: "DEFLATE"});
+            assert.ok(bytes.length < 100_000);
+            await assert.rejects(readDocument(55, serve(`bomb.${extension}`, bytes)), /too large when decompressed/);
+        });
+        it(`rejects a malformed .${extension} file`, async () => {
+            await assert.rejects(readDocument(55, serve(`bad.${extension}`, Buffer.from("not a zip"))), /not a valid Office document/);
+        });
+    }
+    it("rejects XML document types in Office files", async () => {
+        const zip = new JSZip();
+        zip.file("xl/workbook.xml", '<!DOCTYPE x [<!ENTITY a "b">]><x/>');
+        await assert.rejects(readDocument(55, serve("a.xlsx", await zip.generateAsync({type: "nodebuffer"}))), /document type/);
+    });
+    it("queues parallel reads, one at a time, and continues after a failure", async () => {
+        let active = 0;
+        let peak = 0;
+        const call = (name: string) => async (tool: string) => {
+            peak = Math.max(peak, ++active);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            active--;
+            return serve(name, Buffer.from(name))(tool);
+        };
+        const results = await Promise.allSettled(["a.txt", "b.exe", "c.txt"].map((name) => readDocument(55, call(name))));
+        assert.deepEqual(results.map((r) => r.status), ["fulfilled", "rejected", "fulfilled"]);
+        assert.equal(peak, 1);
+    });
+    it("limits how many reads may wait", async () => {
+        const results = await Promise.allSettled(Array.from({length: 15}, () => readDocument(55, serve("a.txt", Buffer.from("a")))));
+        const rejected = results.filter((r) => r.status === "rejected");
+        assert.equal(rejected.length, 5);
+        assert.match(String(rejected[0].reason), /busy/);
+        await readDocument(55, serve("a.txt", Buffer.from("a")));
+    });
+    it("describes the supported Office formats", () => {
+        assert.match(documentReaderTool(true)!.description!, /DOCX.*PPTX.*XLSX/);
+    });
     it("exposes a read-only tool when kDrive is enabled", () => {
         const tool = documentReaderTool(true);
         assert.equal(tool?.name, "kdrive_read_document");

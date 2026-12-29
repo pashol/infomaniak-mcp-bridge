@@ -86,6 +86,10 @@ describe("ProcessPool", () => {
         assert.notEqual(first, second);
         assert.equal(pool.size, 1);
 
+        // A late failure of the first process must not evict its healthy replacement either.
+        await pool.evict(first.key, first);
+        assert.equal(pool.size, 1);
+
         // Late onclose from the evicted first process must NOT remove the live second entry
         created[0].triggerClose();
         assert.equal(pool.size, 1);
